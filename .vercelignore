@@ -1,0 +1,8 @@
+.env
+.env.*
+deployments/fork.json
+out/
+cache/
+dist/
+.git/
+*.log

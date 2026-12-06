@@ -8,4 +8,7 @@ broadcast/
 deployments/*.local.json
 deployments/fork.json
 dist/
+.vercel/
 *.log
+
+.vercel

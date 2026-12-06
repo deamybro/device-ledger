@@ -35,7 +35,8 @@ DeviceLedger turns a shop's guided inspection into a **published, verifiable gra
 | **Mint 26 NAND Tx** | `0x644723c188961ec67d62bcea4b303faf13a6ee9ec9c11833ac2c3ad6b5b16072` |
 | **TapeOut Circuit #33 Tx** | `0xfaf677968c9981221322f4c72ad12bb3f4e4cdb37cf73c44d2d96dbbf8a22287` |
 | **Deploy `DeviceLedger` Tx** | `0x066ae4f787db25adaff884d2fd3228a9c99c65fa5f1255cf53be6e9939a8ba14` |
-| **DeWEB Link** | Not published on mainnet (skipped `0.08 OKB` opener fee; static fallback `dist/deweb/index.html` built & fork-rehearsed) |
+| **DeWEB / Web App Link** | **Static fallback host:** [https://device-ledger-brown.vercel.app](https://device-ledger-brown.vercel.app) *(DeWEB `33.2.101.tape` skipped mainnet `0.08 OKB` opener fee; fork-rehearsed & self-contained bundle at `dist/deweb/index.html`)* |
+| **GitHub Repository** | [https://github.com/deamybro/device-ledger](https://github.com/deamybro/device-ledger) |
 
 ---
 
