@@ -132,8 +132,16 @@ h1, h2, h3, p { margin: 0; }
 }
 
 .tab-btn + .tab-btn { border-left: 1.5px solid var(--ink); }
+.tab-btn:focus-visible { outline-offset: -3px; }
 .tab-btn:hover:not(.active) { background: var(--plate-soft); }
 .tab-btn.active { background: var(--ink); color: #ffffff; }
+
+@media (max-width: 640px) {
+  .topbar { position: static; }
+  .topbar-inner { padding: 10px 14px; gap: 8px; }
+  .brand-sub { display: none; }
+  .seg-nav { width: 100%; }
+}
 
 /* ---------- Layout ---------- */
 .wrap {
@@ -279,6 +287,7 @@ h1, h2, h3, p { margin: 0; }
 
 @media (max-width: 560px) {
   .search-row { flex-direction: column; }
+  .search-input { flex: none; width: 100%; }
 }
 
 .btn {
@@ -349,7 +358,7 @@ h1, h2, h3, p { margin: 0; }
 
 .field { margin-bottom: 14px; }
 .field:last-child { margin-bottom: 0; }
-.field label {
+.field > label:not(.toggle-item):not(.file-drop) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -699,6 +708,7 @@ textarea { min-height: 74px; resize: vertical; }
 
 .toggle-item {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -710,7 +720,7 @@ textarea { min-height: 74px; resize: vertical; }
 }
 
 .toggle-item:hover { border-color: var(--rule-strong); }
-.toggle-text { min-width: 0; }
+.toggle-text { flex: 1 1 auto; min-width: 0; }
 .toggle-title { font-weight: 700; font-size: 13px; color: var(--ink); }
 .toggle-help { font-size: 11.5px; color: var(--ink-soft); }
 
