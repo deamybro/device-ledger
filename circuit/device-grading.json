@@ -1,0 +1,29 @@
+{
+  "name": "DeviceLedger Grading v1",
+  "tapSpec": "TAP-02",
+  "nIn": 10,
+  "nOut": 4,
+  "nState": 0,
+  "gateCount": 26,
+  "byteLength": 182,
+  "inputs": [
+    "battery_ok",
+    "screen_original",
+    "display_works",
+    "camera_ok",
+    "biometric_ok",
+    "network_ok",
+    "charging_ok",
+    "water_damage",
+    "other_nonoriginal",
+    "repairs_disclosed"
+  ],
+  "outputs": [
+    "gradeA",
+    "gradeB",
+    "gradeC",
+    "warranty"
+  ],
+  "sha256": "0xcd498c0ca8643a9d96f5f100b52be608d9c6350c1c09afee2b9f632b1d13b4fa",
+  "netlist": "0x000000040000050000000c00000c0000000d0000060000000e00000e0000000f0000070000001000001000000011000008000000120000120000000a00000a000000030000140000000900000900000013000016000000170000170000000b00000b000000150000190000001800001a0000001b00001b000000150000150000001c0000020000001e00001e0000001f00001d0000001c00002000000020000020000000210000210000001c00001c00000024000024"
+}

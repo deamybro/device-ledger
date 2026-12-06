@@ -1,0 +1,14 @@
+{
+  "chainId": 196,
+  "chainName": "X Layer",
+  "rpcUrls": [
+    "https://rpc.xlayer.tech",
+    "https://xlayerrpc.okx.com",
+    "https://xlayer.drpc.org"
+  ],
+  "processor": "0x73153e5fd2Acac604D49d6ca9fea27b750718F22",
+  "circuitId": "33",
+  "expectedNetlistHash": "0x43f5072daebf3ccfe52417acfd674c7ad752b72ba94813e660a2a326316cf9c2",
+  "deviceLedger": "0xf079d310c774385222f2347b3d70d980c1d7ba9e",
+  "dewebUrl": ""
+}

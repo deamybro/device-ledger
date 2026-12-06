@@ -1,0 +1,16 @@
+{
+  "name": "device-ledger",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "circuit:build": "node circuit/build.mjs",
+    "circuit:verify": "node circuit/verify.mjs",
+    "build:web": "node scripts/build-web.mjs",
+    "dev": "node scripts/dev-server.mjs",
+    "rehearse": "node scripts/rehearse-fork.mjs",
+    "test": "node circuit/verify.mjs && node test/web.test.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -1,0 +1,21 @@
+{
+  "network": "xlayer-196",
+  "chainId": 196,
+  "rpcUrl": "https://rpc.xlayer.tech",
+  "processor": "0x73153e5fd2acac604d49d6ca9fea27b750718f22",
+  "processorIndex": 101,
+  "transistors": "0xbf0b72e195ea4fc40e8d474da1b579601100ae54",
+  "expectedNetlistHash": "0x43f5072daebf3ccfe52417acfd674c7ad752b72ba94813e660a2a326316cf9c2",
+  "deployer": "0xa07b3f2eb99abe5f8cf7e5193fb3f0b667f97134",
+  "shopName": "Ikeja Certified Mobile Hub",
+  "txs": {
+    "mintNand": "0x644723c188961ec67d62bcea4b303faf13a6ee9ec9c11833ac2c3ad6b5b16072",
+    "tapeout": "0xfaf677968c9981221322f4c72ad12bb3f4e4cdb37cf73c44d2d96dbbf8a22287",
+    "deployDeviceLedger": "0x066ae4f787db25adaff884d2fd3228a9c99c65fa5f1255cf53be6e9939a8ba14"
+  },
+  "circuitId": "33",
+  "tapeName": "33.2.101.tape",
+  "dewebPublished": false,
+  "dewebUrl": "",
+  "deviceLedger": "0xf079d310c774385222f2347b3d70d980c1d7ba9e"
+}
