@@ -13,17 +13,17 @@ import {
   decodeAddressResult,
   decodeBoolResult,
   decodeBytesResult,
-  decodeCircuitInfo,
   decodeDeviceHistory,
   decodeDeviceRecord,
   decodeStringResult,
-  decodeUintResult,
   ethCall,
   rpcRequest,
   getInjectedWallet,
 } from './chain.js';
 
 const EVENT_NAMES = ['Inspection', 'Repair', 'Resale'];
+
+const SHORT_LABELS = ['BAT>=85', 'OEM SCR', 'DISPLAY', 'CAMERA', 'BIOMETR', 'NETWORK', 'CHARGNG', 'NO H2O*', 'OTHR MOD*', 'DISCLOS'];
 
 const DEMO_PASSPORT = {
   isDemo: true,
@@ -32,11 +32,11 @@ const DEMO_PASSPORT = {
     exists: true,
     grade: 2,
     warranty: true,
-    inputsMask: 0x27d, // battery=1(>=85), screen_original=0, display=1, camera=1, bio=1, net=1, chg=1, water=0, other_nonorig=0, repairs_disclosed=1
+    inputsMask: 0x27d,
     updatedAt: 1796472000,
     lastShop: '0x1111111111111111111111111111111111111111',
     lastShopName: 'DEMO Shop · Ikeja Certified Mobile Hub',
-    circuitId: 'DEMO',
+    circuitId: '33',
     evidenceHash: '0x94c3102b8e2f4a7180c39e14f2d987b56b13c40d291a8b6f750e319ca820f4e1',
     model: 'iPhone 13 Pro 256GB (DEMO DATA)',
   },
@@ -49,7 +49,7 @@ const DEMO_PASSPORT = {
       warranty: true,
       inputsMask: 0x07f,
       timestamp: 1793880000,
-      circuitId: 'DEMO',
+      circuitId: '33',
       evidenceHash: '0x4120a7c9e6d812340987fedcba65432100112233445566778899aabbccddeeff',
       note: 'Initial trade-in inspection: all OEM parts, battery 91%. (DEMO)',
     },
@@ -61,7 +61,7 @@ const DEMO_PASSPORT = {
       warranty: true,
       inputsMask: 0x27d,
       timestamp: 1796472000,
-      circuitId: 'DEMO',
+      circuitId: '33',
       evidenceHash: '0x94c3102b8e2f4a7180c39e14f2d987b56b13c40d291a8b6f750e319ca820f4e1',
       note: 'Disclosed replacement OLED screen after drop; Face ID & TrueTone tested OK. (DEMO)',
     },
@@ -75,6 +75,11 @@ const esc = (s) =>
 function shortHex(h, head = 10, tail = 8) {
   if (!h || h.length <= head + tail + 2) return h || '';
   return `${h.slice(0, head)}…${h.slice(-tail)}`;
+}
+
+function copyChip(value, label = shortHex(value, 10, 8)) {
+  if (!value) return '<span class="muted">—</span>';
+  return `<span class="mono" title="${esc(value)}">${esc(label)}</span><button type="button" class="btn-copy" data-copy="${esc(value)}">Copy</button>`;
 }
 
 function fmtDate(ts) {
@@ -99,6 +104,16 @@ async function sha256FileHex(file) {
   return '0x' + Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+function plateIconSvg(letter) {
+  if (letter === 'A') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3.5v6c0 5.3-3.4 9.6-8 11-4.6-1.4-8-5.7-8-11v-6L12 2z"></path><path d="M8.5 12.2l2.3 2.3 4.8-5"></path></svg>`;
+  }
+  if (letter === 'B') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3.5v6c0 5.3-3.4 9.6-8 11-4.6-1.4-8-5.7-8-11v-6L12 2z"></path><path d="M12 8v5"></path><circle cx="12" cy="16.5" r="1" fill="currentColor"></circle></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3.5v6c0 5.3-3.4 9.6-8 11-4.6-1.4-8-5.7-8-11v-6L12 2z"></path><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"></path></svg>`;
+}
+
 const state = {
   cfg: null,
   tab: 'passport',
@@ -110,6 +125,7 @@ const state = {
   isRegisteredShop: false,
   shopName: '',
   isOwner: false,
+  walletListenersAttached: false,
   inspectFiles: [],
   evidenceBundle: null,
   evidenceHash: '0x' + '0'.repeat(64),
@@ -154,15 +170,14 @@ function hasLiveCircuit() {
 
 async function fetchPassportFromChain(deviceIdHash) {
   if (!hasLiveContract()) {
-    throw new Error('DeviceLedger contract address is not configured for this build yet. Load Demo Data or configure deployment.');
+    throw new Error('DeviceLedger contract address is not configured.');
   }
   const rpc = state.cfg.rpcUrls;
   const ledger = state.cfg.deviceLedger;
   const recHex = await ethCall(rpc, ledger, encodeCall(SEL.getDevice, [encBytes32(deviceIdHash)]));
   const rec = decodeDeviceRecord(recHex);
-  if (!rec.exists) {
-    return { notFound: true, deviceIdHash };
-  }
+  if (!rec.exists) return { notFound: true, deviceIdHash };
+
   const [histHex, pinHex, lastShopNameHex] = await Promise.all([
     ethCall(rpc, ledger, encodeCall(SEL.getHistory, [encBytes32(deviceIdHash)])),
     ethCall(rpc, ledger, SEL.verifyCircuitPin),
@@ -184,13 +199,7 @@ async function fetchPassportFromChain(deviceIdHash) {
   for (const h of history) h.shopName = shopNameMap[h.shop] || '';
   rec.lastShopName = lastShopName;
 
-  return {
-    isDemo: false,
-    deviceIdHash,
-    record: rec,
-    history,
-    pinOk,
-  };
+  return { isDemo: false, deviceIdHash, record: rec, history, pinOk };
 }
 
 async function runReplay(mask) {
@@ -225,6 +234,21 @@ function gradeBadge(gradeCode) {
   return `<span class="badge grade-${letter}">Grade ${letter}</span>`;
 }
 
+function bindCopyButtons() {
+  document.querySelectorAll('[data-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const val = btn.dataset.copy;
+      if (!val) return;
+      try {
+        await navigator.clipboard?.writeText(val);
+        const old = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = old; }, 1400);
+      } catch { /* clipboard denied */ }
+    });
+  });
+}
+
 function renderReplayOutput() {
   const el = $('#replay-output');
   if (!el || !state.replayResult) return;
@@ -234,29 +258,87 @@ function renderReplayOutput() {
     ? (rec.grade === local.gradeCode && rec.warranty === local.warranty)
     : null;
 
-  let chainHtml = '<span class="muted">Live circuit replay unavailable (circuit not deployed/configured in this build)</span>';
+  let chainText = '<span class="muted">Live circuit not configured</span>';
+  let exactMatch = false;
   if (onChain) {
-    const match = onChain.outByte === local.outByte;
-    chainHtml = `<b>Grade ${onChain.grade}</b> · Warranty: <b>${onChain.warranty ? 'Eligible' : 'Not Eligible'}</b> · Raw byte <code>0x${onChain.outByte.toString(16).padStart(2, '0')}</code> · ${
-      match ? '<span style="color:var(--grade-a)">Matches local TAP-02 netlist</span>' : '<span style="color:var(--grade-c)">MISMATCH</span>'
+    exactMatch = onChain.outByte === local.outByte;
+    chainText = `<b>Grade ${onChain.grade}</b> · ${onChain.warranty ? 'Warranty Eligible' : 'No Warranty'} · <code>0x${onChain.outByte.toString(16).padStart(2, '0')}</code> · ${
+      exactMatch ? '<span class="text-ok">Exact match</span>' : '<span class="text-bad">MISMATCH</span>'
     }`;
   } else if (onChainError) {
-    chainHtml = `<span style="color:var(--grade-b)">X Layer eval error: ${esc(onChainError)}</span>`;
+    chainText = `<span class="text-warn">X Layer eval error: ${esc(onChainError)}</span>`;
   }
 
   el.innerHTML = `
-    <div class="kv-table" style="margin-top:10px">
-      <div class="kv-k">Input Mask</div>
-      <div class="mono">0x${mask.toString(16).padStart(3, '0')} (${mask} / 1023)</div>
-      <div class="kv-k">Local TAP-02 (${local.gateCount} NAND)</div>
-      <div><b>Grade ${local.grade}</b> · Warranty: <b>${local.warranty ? 'Eligible' : 'Not Eligible'}</b> · Byte <code>0x${local.outByte.toString(16).padStart(2, '0')}</code></div>
-      <div class="kv-k">On-Chain Processor eval()</div>
-      <div>${chainHtml}</div>
-      ${recordedMatchesLocal !== null ? `
-        <div class="kv-k">Stored Record Check</div>
-        <div>${recordedMatchesLocal ? '<span style="color:var(--grade-a)">Stored DeviceLedger grade &amp; warranty match replayed circuit output.</span>' : '<span style="color:var(--grade-c)">Stored record differs from replayed circuit!</span>'}</div>
-      ` : ''}
+    <div class="replay-verdict ${exactMatch ? 'match' : ''}">
+      <div>
+        <div class="small muted">Replayed Verdict (mask <code>0x${mask.toString(16).padStart(3, '0')}</code>)</div>
+        <div class="card-title mt-1">
+          ${gradeBadge(local.gradeCode)}
+          <span class="badge">${local.warranty ? 'Warranty Eligible' : 'No Warranty'}</span>
+        </div>
+      </div>
+      <div class="small">
+        <div>Local TAP-02 (${local.gateCount} NAND): <code>0x${local.outByte.toString(16).padStart(2, '0')}</code></div>
+        <div>X Layer <code>eval(${esc(state.cfg.circuitId || '?')})</code>: ${chainText}</div>
+        ${recordedMatchesLocal !== null ? `<div>Stored Record: ${recordedMatchesLocal ? '<span class="text-ok">Matches replayed output</span>' : '<span class="text-bad">Differs from replayed output</span>'}</div>` : ''}
+      </div>
     </div>
+  `;
+}
+
+function factPillClass(inp, val) {
+  if (inp.key === 'repairs_disclosed') return val ? 'warn' : 'neutral';
+  if (inp.negative) return val ? 'bad' : 'ok';
+  if (!val && inp.key === 'screen_original') return 'warn';
+  if (!val && inp.key === 'battery_ok') return 'warn';
+  return val ? 'ok' : 'bad';
+}
+
+function renderSidebarProvenance(passport) {
+  const r = passport?.record;
+  const qrBlock = passport && !passport.notFound
+    ? (() => {
+        const url = buildPassportUrl(passport.deviceIdHash);
+        return `
+          <section class="card">
+            <div class="card-head">
+              <h3 class="card-title"><span class="uid">QR</span> Device Passport Tag</h3>
+            </div>
+            <div class="qr-card">
+              <div class="qr-frame">${renderQrSvg(url)}</div>
+              <div class="small muted">Scan in any phone camera — no wallet needed</div>
+              <button type="button" class="btn secondary btn-sm full-w" data-copy="${esc(url)}">Copy Passport URL</button>
+            </div>
+          </section>
+        `;
+      })()
+    : '';
+
+  return qrBlock + `
+    <section class="card">
+      <div class="card-head">
+        <h3 class="card-title"><span class="uid">TAP-02</span> Published Rule</h3>
+        <span class="chip chip-circuit">Published, verifiable</span>
+      </div>
+      <dl class="kv-list">
+        <div class="kv-row"><dt>Chain</dt><dd class="mono">X Layer (${esc(state.cfg.chainId)})</dd></div>
+        <div class="kv-row"><dt>Processor</dt><dd>${copyChip(state.cfg.processor, shortHex(toChecksumAddress(state.cfg.processor), 8, 6))}</dd></div>
+        <div class="kv-row"><dt>Circuit ID</dt><dd class="mono">#${esc(r?.circuitId || state.cfg.circuitId || '33')} (26 NAND)</dd></div>
+        <div class="kv-row"><dt>DeviceLedger</dt><dd>${copyChip(state.cfg.deviceLedger, shortHex(toChecksumAddress(state.cfg.deviceLedger), 8, 6))}</dd></div>
+        ${passport && passport.pinOk !== undefined ? `<div class="kv-row"><dt>Netlist Pin</dt><dd>${passport.pinOk ? '<span class="text-ok">Verified match</span>' : '<span class="text-bad">Mismatch</span>'}</dd></div>` : ''}
+      </dl>
+    </section>
+
+    <section class="card">
+      <h3 class="card-title">How verification works</h3>
+      <ol class="how-list">
+        <li>Shop enters checklist answers; raw IMEI &amp; photos are hashed locally and never stored on-chain.</li>
+        <li><code>DeviceLedger.sol</code> calls TapeOut Circuit #33 directly on X Layer to assign Grade A/B/C &amp; Warranty.</li>
+        <li>Events append to an unalterable history timeline (Inspection → Repair → Resale).</li>
+        <li>Any buyer scans the QR code with zero wallet and replays the circuit independently.</li>
+      </ol>
+    </section>
   `;
 }
 
@@ -264,172 +346,196 @@ function renderPassportView() {
   const root = $('#view');
   const p = state.passport;
 
-  const lookupBar = `
-    <div class="card">
-      <div class="row" style="justify-content:space-between">
-        <h2 style="margin:0">Buyer Device Passport</h2>
-        <button class="btn secondary" id="btn-demo">Load Sample Passport (DEMO DATA)</button>
+  const lookupCard = `
+    <section class="card">
+      <div class="card-head">
+        <h2 class="card-title">Buyer Device Passport</h2>
+        <button type="button" class="btn secondary btn-sm" id="btn-demo">Load Sample Passport (DEMO DATA)</button>
       </div>
-      <p class="small muted" style="margin:6px 0 12px">Scan a device QR code, or enter its device hash or IMEI/serial (hashed locally in your browser; raw identifiers are never sent on-chain).</p>
-      <div class="row">
-        <input id="lookup-input" type="text" placeholder="Enter 0x deviceIdHash or IMEI / Serial number..." style="flex:1;min-width:220px" value="${esc(p?.deviceIdHash || '')}" />
-        <button class="btn" id="btn-lookup">Verify Passport</button>
+      <p class="small muted mb-2">Scan a phone QR tag, or paste its <code>0x</code> device hash or IMEI/serial (hashed in your browser — raw IDs never leave your device).</p>
+      <div class="search-row">
+        <input id="lookup-input" class="search-input" type="text" placeholder="Enter 0x deviceIdHash or IMEI / Serial number..." value="${esc(p?.deviceIdHash || '')}" />
+        <button type="button" class="btn" id="btn-lookup">Verify Passport</button>
       </div>
       <div id="lookup-status" class="status-log"></div>
-    </div>
+    </section>
   `;
 
   if (!p) {
-    root.innerHTML = lookupBar + `
-      <div class="card">
-        <h3>No device selected yet</h3>
-        <p class="muted">Open a QR link (<span class="mono">?device=0x...</span>), search above, or click <b>Load Sample Passport (DEMO DATA)</b> to inspect the verification and circuit replay flow.</p>
-        <div class="notice" style="margin-top:12px">
-          <b>Verification scope:</b> This record proves the grading rule was applied and the record was not altered. It does not prove the inspector was honest.
+    root.innerHTML = `
+      <div class="page-grid">
+        <div class="col-stack">
+          ${lookupCard}
+          <section class="card">
+            <div class="card-head">
+              <h3 class="card-title">No device loaded yet</h3>
+              <span class="badge">Wallet-free read</span>
+            </div>
+            <p class="muted">Open a passport QR link (<code>?device=0x...</code>), verify an IMEI/hash above, or click <b>Load Sample Passport (DEMO DATA)</b> to inspect a phone timeline and replay the 26-NAND TapeOut circuit.</p>
+            <div class="notice warn mt-2">
+              <b>Honest Verification Notice:</b> This record proves the grading rule was applied and the record was not altered. It does not prove the inspector was honest.
+            </div>
+          </section>
         </div>
+        <aside class="side-rail">${renderSidebarProvenance(null)}</aside>
       </div>
     `;
     bindLookupEvents();
+    bindCopyButtons();
     return;
   }
 
   if (p.notFound) {
-    root.innerHTML = lookupBar + `
-      <div class="card">
-        <h3>No passport found on X Layer</h3>
-        <p class="muted">Device hash <span class="mono">${esc(p.deviceIdHash)}</span> has no inspection events recorded on <span class="mono">${esc(state.cfg.deviceLedger)}</span>.</p>
+    root.innerHTML = `
+      <div class="page-grid">
+        <div class="col-stack">
+          ${lookupCard}
+          <section class="card">
+            <h3 class="card-title">No passport found on X Layer</h3>
+            <p class="muted mt-1">Device hash ${copyChip(p.deviceIdHash)} has no events recorded on contract ${copyChip(state.cfg.deviceLedger)}.</p>
+          </section>
+        </div>
+        <aside class="side-rail">${renderSidebarProvenance(null)}</aside>
       </div>
     `;
     bindLookupEvents();
+    bindCopyButtons();
     return;
   }
 
   const r = p.record;
   const letter = r.grade === 1 ? 'A' : r.grade === 2 ? 'B' : 'C';
-  const qrUrl = buildPassportUrl(p.deviceIdHash);
-  const qrSvg = renderQrSvg(qrUrl);
+  const gradeSummary = letter === 'A'
+    ? 'Original parts · Full function · Battery >= 85%'
+    : letter === 'B'
+      ? 'Functional · Disclosed modification or battery < 85%'
+      : 'Failed core function, water damage, or undisclosed parts';
 
-  const checklistChips = CIRCUIT_INPUTS.map((inp, idx) => {
+  const factPills = CIRCUIT_INPUTS.map((inp, idx) => {
     const val = (r.inputsMask >> idx) & 1;
-    const isGood = inp.negative ? val === 0 : val === 1;
-    return `<span class="badge" style="border-color:${isGood ? 'rgba(34,197,94,0.4)' : 'rgba(245,158,11,0.4)'}">${esc(inp.label)}: <b>${val ? 'YES' : 'NO'}</b></span>`;
-  }).join('');
-
-  const replayToggles = CIRCUIT_INPUTS.map((inp, idx) => {
-    const checked = (state.replayMask >> idx) & 1 ? 'checked' : '';
+    const cls = factPillClass(inp, val);
     return `
-      <label class="toggle-item">
-        <div>
-          <div class="toggle-title">${esc(inp.label)}</div>
-          <div class="toggle-help">${esc(inp.help)}</div>
-        </div>
-        <input type="checkbox" class="replay-bit" data-bit="${idx}" ${checked} />
-      </label>
+      <div class="fact-pill ${cls}">
+        <span class="fact-pill-left"><span class="fact-dot"></span><span>${esc(inp.label)}</span></span>
+        <span class="fact-val">${val ? 'YES' : 'NO'}</span>
+      </div>
     `;
   }).join('');
 
-  const timelineHtml = p.history.map((ev, i) => `
-    <div class="timeline-item">
-      <div class="row" style="justify-content:space-between">
-        <div class="row">
-          <span class="badge">#${i + 1} ${esc(EVENT_NAMES[ev.eventType] || 'Event')}</span>
-          ${gradeBadge(ev.grade)}
-          <span class="badge">${ev.warranty ? 'Warranty Eligible' : 'No Warranty'}</span>
-        </div>
-        <span class="small muted">${esc(fmtDate(ev.timestamp))}</span>
-      </div>
-      <div style="margin-top:8px">${esc(ev.note || 'No note recorded.')}</div>
-      <div class="small muted" style="margin-top:6px">
-        Shop: ${ev.shopName ? `<b>${esc(ev.shopName)}</b> ` : ''}<span class="mono">${esc(toChecksumAddress(ev.shop))}</span><br/>
-        Evidence Hash: <span class="mono">${esc(ev.evidenceHash)}</span> · Circuit ID: <span class="mono">#${esc(ev.circuitId)}</span>
-      </div>
-    </div>
-  `).join('');
+  const replayTiles = CIRCUIT_INPUTS.map((inp, idx) => {
+    const on = ((state.replayMask >> idx) & 1) === 1;
+    const cls = ['xbit', on ? 'on' : '', inp.negative ? 'neg' : ''].filter(Boolean).join(' ');
+    return `
+      <button type="button" class="${cls}" data-bit="${idx}" title="${esc(inp.label)}: ${esc(inp.help)}">
+        <span class="xbit-idx">b${idx}</span>
+        <span class="xbit-val">${on ? '1' : '0'}</span>
+        <span class="xbit-lbl">${esc(SHORT_LABELS[idx])}</span>
+      </button>
+    `;
+  }).join('');
 
-  root.innerHTML = lookupBar + `
-    <div class="card">
-      <div class="row" style="justify-content:space-between;margin-bottom:12px">
-        <div class="row">
-          ${p.isDemo ? '<span class="badge demo">DEMO DATA</span>' : '<span class="badge" style="color:var(--grade-a)">ON-CHAIN RECORD</span>'}
-          <span class="badge">Published, verifiable rule</span>
-        </div>
-        <span class="small muted">${esc(fmtDate(r.updatedAt))}</span>
-      </div>
-
-      <div class="grade-hero">
-        <div>
-          <div class="muted small">Device Model</div>
-          <div style="font-size:22px;font-weight:800">${esc(r.model)}</div>
-          <div class="mono muted" style="margin-top:4px">ID Hash: ${esc(p.deviceIdHash)}</div>
-        </div>
-        <div style="text-align:right">
-          <div class="grade-big" style="color:var(--grade-${letter})">GRADE ${letter}</div>
-          <div style="font-weight:700;margin-top:4px">${r.warranty ? 'Warranty Eligible' : 'Warranty Not Eligible'}</div>
-        </div>
-      </div>
-
-      <div class="grid-2" style="margin-top:16px">
-        <div>
-          <div class="kv-table">
-            <div class="kv-k">Latest Shop</div>
-            <div>${r.lastShopName ? `<b>${esc(r.lastShopName)}</b><br/>` : ''}<span class="mono">${esc(toChecksumAddress(r.lastShop))}</span></div>
-            <div class="kv-k">Last Updated</div>
-            <div>${esc(fmtDate(r.updatedAt))}</div>
-            <div class="kv-k">Evidence Hash</div>
-            <div class="mono">${esc(r.evidenceHash)}</div>
-            <div class="kv-k">Processor Address</div>
-            <div class="mono">${esc(state.cfg.processor || 'Not set')}</div>
-            <div class="kv-k">Circuit ID</div>
-            <div class="mono">#${esc(r.circuitId)} ${p.pinOk === true ? '· Netlist pin verified' : p.pinOk === false ? '· Pin mismatch!' : ''}</div>
-            <div class="kv-k">Disclosed Repairs</div>
-            <div>${((r.inputsMask >> 9) & 1) ? 'Yes (disclosed)' : 'None / undisclosed'}</div>
+  const timelineHtml = p.history.map((ev, i) => {
+    const evLetter = ev.grade === 1 ? 'A' : ev.grade === 2 ? 'B' : 'C';
+    return `
+      <li class="route-step grade-${evLetter}">
+        <div class="route-dot" aria-hidden="true"></div>
+        <div class="route-box">
+          <div class="row-between">
+            <div class="row">
+              <span class="badge">#${i + 1} ${esc(EVENT_NAMES[ev.eventType] || 'Event')}</span>
+              ${gradeBadge(ev.grade)}
+              <span class="badge">${ev.warranty ? 'Warranty Eligible' : 'No Warranty'}</span>
+            </div>
+            <span class="small muted">${esc(fmtDate(ev.timestamp))}</span>
+          </div>
+          <p class="route-note">${esc(ev.note || 'No note recorded.')}</p>
+          <div class="small muted">
+            Shop: ${ev.shopName ? `<b>${esc(ev.shopName)}</b> ` : ''}${copyChip(toChecksumAddress(ev.shop), shortHex(toChecksumAddress(ev.shop), 8, 6))}
+            · Evidence: ${copyChip(ev.evidenceHash, shortHex(ev.evidenceHash, 8, 6))}
+            · Circuit #${esc(ev.circuitId)}
           </div>
         </div>
-        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
-          <div class="qr-box">${qrSvg}</div>
-          <button class="btn secondary" id="btn-copy-qr-link" style="font-size:12px;padding:6px 10px">Copy Passport URL</button>
-        </div>
+      </li>
+    `;
+  }).join('');
+
+  root.innerHTML = `
+    <div class="page-grid">
+      <div class="col-stack">
+        ${lookupCard}
+
+        <section class="card">
+          <div class="device-header">
+            <div>
+              <div class="row mb-2">
+                ${p.isDemo ? '<span class="badge demo">DEMO DATA</span>' : '<span class="badge live">ON-CHAIN X LAYER RECORD</span>'}
+                <span class="badge">Published, verifiable rule</span>
+              </div>
+              <h2 class="device-model">${esc(r.model)}</h2>
+            </div>
+            <span class="small muted">${esc(fmtDate(r.updatedAt))}</span>
+          </div>
+
+          <div class="verdict-plate grade-${letter}">
+            <div class="plate-icon" aria-hidden="true">${plateIconSvg(letter)}</div>
+            <div>
+              <div class="plate-kicker">DeviceLedger Condition Verdict</div>
+              <div class="plate-grade">GRADE ${letter} · ${r.warranty ? 'WARRANTY ELIGIBLE' : 'NO WARRANTY'}</div>
+            </div>
+            <div class="plate-sub">${esc(gradeSummary)}</div>
+          </div>
+
+          <dl class="kv-list">
+            <div class="kv-row"><dt>Device ID Hash</dt><dd>${copyChip(p.deviceIdHash)}</dd></div>
+            <div class="kv-row"><dt>Latest Shop</dt><dd>${r.lastShopName ? `<b>${esc(r.lastShopName)}</b> · ` : ''}${copyChip(toChecksumAddress(r.lastShop), shortHex(toChecksumAddress(r.lastShop), 8, 6))}</dd></div>
+            <div class="kv-row"><dt>Disclosed Repairs</dt><dd>${((r.inputsMask >> 9) & 1) ? '<span class="text-warn">Yes (disclosed on-chain)</span>' : 'None / undisclosed'}</dd></div>
+            <div class="kv-row"><dt>Evidence Hash</dt><dd>${copyChip(r.evidenceHash)}</dd></div>
+            <div class="kv-row"><dt>Last Updated</dt><dd>${esc(fmtDate(r.updatedAt))}</dd></div>
+          </dl>
+
+          <div class="mt-2">
+            <div class="small muted"><b>Recorded Inspection Facts</b> (10 circuit inputs)</div>
+            <div class="fact-grid">${factPills}</div>
+          </div>
+
+          <div class="notice warn mt-2">
+            <b>Honest Verification Notice:</b> This record proves the grading rule was applied and the record was not altered. It does not prove the inspector was honest.
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h3 class="card-title"><span class="uid">REPLAY</span> Replay This Grade</h3>
+            <div class="row">
+              <button type="button" class="btn secondary btn-sm" id="btn-reset-replay">Reset to Recorded</button>
+              <button type="button" class="btn btn-sm" id="btn-run-replay">Run X Layer eval()</button>
+            </div>
+          </div>
+          <p class="small muted">Tap any of the 10 condition bits below to test what-if inputs against both the local 26-NAND netlist and X Layer <code>eval(#${esc(state.cfg.circuitId || '33')})</code>. (* = negative condition flag)</p>
+          <div class="xbits">${replayTiles}</div>
+          <div id="replay-output"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h3 class="card-title"><span class="uid">HISTORY</span> Append-Only Timeline (${p.history.length})</h3>
+          </div>
+          <ol class="route-timeline">${timelineHtml}</ol>
+        </section>
       </div>
 
-      <div style="margin-top:14px">
-        <div class="small muted" style="margin-bottom:6px;font-weight:600">Recorded Inspection Facts (10 circuit inputs)</div>
-        <div class="pill-list">${checklistChips}</div>
-      </div>
-
-      <div class="notice warn" style="margin-top:16px">
-        <b>Honest Verification Notice:</b> This record proves the grading rule was applied and the record was not altered. It does not prove the inspector was honest.
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="row" style="justify-content:space-between">
-        <h3>Replay This Grade (TapeOut TAP-02 Circuit)</h3>
-        <div class="row">
-          <button class="btn secondary" id="btn-reset-replay">Reset to Recorded Inputs</button>
-          <button class="btn" id="btn-run-replay">Replay Circuit</button>
-        </div>
-      </div>
-      <p class="small muted" style="margin:6px 0 12px">Toggle any condition bit to verify how the published 26-NAND TapeOut circuit computes Grade A/B/C and Warranty.</p>
-      <div class="toggle-list">${replayToggles}</div>
-      <div id="replay-output"></div>
-    </div>
-
-    <div class="card">
-      <h3>Append-Only History Timeline (${p.history.length})</h3>
-      <div class="timeline">${timelineHtml}</div>
+      <aside class="side-rail">${renderSidebarProvenance(p)}</aside>
     </div>
   `;
 
   bindLookupEvents();
-  $('#btn-copy-qr-link')?.addEventListener('click', async () => {
-    await navigator.clipboard?.writeText(qrUrl);
-    $('#btn-copy-qr-link').textContent = 'Copied!';
-  });
-  document.querySelectorAll('.replay-bit').forEach((el) => {
-    el.addEventListener('change', () => {
+  bindCopyButtons();
+  document.querySelectorAll('.xbit').forEach((el) => {
+    el.addEventListener('click', () => {
       const bit = Number(el.dataset.bit);
-      if (el.checked) state.replayMask |= 1 << bit;
-      else state.replayMask &= ~(1 << bit);
+      state.replayMask ^= 1 << bit;
+      el.classList.toggle('on', ((state.replayMask >> bit) & 1) === 1);
+      el.querySelector('.xbit-val').textContent = ((state.replayMask >> bit) & 1) ? '1' : '0';
       runReplay(state.replayMask);
     });
   });
@@ -454,7 +560,7 @@ function bindLookupEvents() {
       $('#lookup-status').textContent = 'Enter a 0x deviceIdHash or an IMEI/serial number.';
       return;
     }
-    $('#lookup-status').textContent = `Looking up ${h} on X Layer...`;
+    $('#lookup-status').textContent = `Querying ${shortHex(h)} on X Layer...`;
     try {
       const res = await fetchPassportFromChain(h);
       state.passport = res;
@@ -480,24 +586,28 @@ function updateInspectPreview() {
   const rawId = $('#inp-device-id')?.value || '';
   const deviceHash = hashDeviceIdentifier(rawId);
   const hashEl = $('#computed-device-hash');
-  if (hashEl) hashEl.textContent = deviceHash || 'Enter IMEI or Serial to hash client-side';
+  if (hashEl) {
+    hashEl.textContent = deviceHash ? `deviceIdHash: ${deviceHash}` : 'Enter IMEI or Serial — hashed client-side, never sent raw';
+  }
 
   const { mask, batPct } = getInspectMaskFromForm();
   const batBadge = $('#battery-bit-badge');
   if (batBadge) {
-    batBadge.textContent = `battery_ok = ${batPct >= 85 ? '1 (>= 85%)' : '0 (< 85%)'}`;
+    batBadge.textContent = `battery_ok = ${batPct >= 85 ? '1 (>=85%)' : '0 (<85%)'}`;
+    batBadge.className = `badge ${batPct >= 85 ? 'grade-A' : 'grade-B'}`;
   }
 
   const res = evalTap02Local(mask, GRADING_NETLIST_HEX);
   const prevEl = $('#inspect-grade-preview');
   if (prevEl) {
     prevEl.innerHTML = `
-      <div class="row" style="justify-content:space-between">
+      <div class="verdict-plate grade-${res.grade}">
+        <div class="plate-icon" aria-hidden="true">${plateIconSvg(res.grade)}</div>
         <div>
-          <div class="small muted">Circuit Preview (26 NAND · TAP-02)</div>
-          <div style="font-size:24px;font-weight:800;color:var(--grade-${res.grade})">Grade ${res.grade} · ${res.warranty ? 'Warranty Eligible' : 'No Warranty'}</div>
+          <div class="plate-kicker">Pre-Submit Circuit Preview (26 NAND)</div>
+          <div class="plate-grade">GRADE ${res.grade} · ${res.warranty ? 'WARRANTY' : 'NO WARRANTY'}</div>
         </div>
-        <div class="mono small">mask=0x${mask.toString(16).padStart(3, '0')}</div>
+        <div class="plate-sub">Input mask <code>0x${mask.toString(16).padStart(3, '0')}</code> · Output byte <code>0x${res.outByte.toString(16).padStart(2, '0')}</code></div>
       </div>
     `;
   }
@@ -589,136 +699,154 @@ function renderInspectView() {
     const defaultChecked = idx >= 1 && idx <= 6 ? 'checked' : '';
     return `
       <label class="toggle-item">
-        <div>
+        <span class="toggle-text">
           <div class="toggle-title">${esc(inp.label)}</div>
           <div class="toggle-help">${esc(inp.help)}</div>
-        </div>
+        </span>
         <input type="checkbox" class="inspect-bit" data-bit="${idx}" ${defaultChecked} />
       </label>
     `;
   }).join('');
 
-  const walletInfo = state.account
-    ? `<span class="badge">${esc(shortHex(toChecksumAddress(state.account), 8, 6))}</span> ${
-        state.isRegisteredShop
-          ? `<span class="badge" style="color:var(--grade-a)">Registered Shop${state.shopName ? ': ' + esc(state.shopName) : ''}</span>`
-          : '<span class="badge grade-C">Not Registered Shop</span>'
-      }`
-    : '<span class="small muted">Connect a registered shop wallet to write records on X Layer.</span>';
+  const walletStatus = state.account
+    ? `
+      <dl class="kv-list">
+        <div class="kv-row"><dt>Connected</dt><dd>${copyChip(toChecksumAddress(state.account), shortHex(toChecksumAddress(state.account), 8, 6))}</dd></div>
+        <div class="kv-row"><dt>Shop Status</dt><dd>${state.isRegisteredShop ? `<span class="badge grade-A">Registered${state.shopName ? ': ' + esc(state.shopName) : ''}</span>` : '<span class="badge grade-C">Not Registered</span>'}</dd></div>
+      </dl>
+    `
+    : '<p class="small muted">Connect a registered shop wallet (OKX Wallet / MetaMask) to record passports on X Layer.</p>';
 
-  const submittedQr = state.lastSubmittedDeviceHash
+  const submittedCard = state.lastSubmittedDeviceHash
     ? (() => {
         const url = buildPassportUrl(state.lastSubmittedDeviceHash);
         return `
-          <div class="card">
-            <h3>Passport Recorded On-Chain</h3>
-            <div class="grid-2">
-              <div>
-                <p class="small muted">Transaction: <span class="mono">${esc(state.lastTxHash)}</span></p>
-                <p class="small muted">Device ID Hash: <span class="mono">${esc(state.lastSubmittedDeviceHash)}</span></p>
-                <div class="row" style="margin-top:12px">
-                  <button class="btn" id="btn-open-submitted">Open Buyer Passport</button>
-                  <button class="btn secondary" id="btn-copy-submitted">Copy QR URL</button>
-                </div>
-              </div>
-              <div style="display:flex;justify-content:flex-end">
-                <div class="qr-box">${renderQrSvg(url)}</div>
+          <section class="card">
+            <div class="card-head">
+              <h3 class="card-title"><span class="uid">SAVED</span> Passport Recorded On-Chain</h3>
+              <span class="badge live">Confirmed on X Layer</span>
+            </div>
+            <div class="qr-card">
+              <div class="qr-frame">${renderQrSvg(url)}</div>
+              <div class="small muted break">Tx: ${copyChip(state.lastTxHash)}</div>
+              <div class="small muted break">ID: ${copyChip(state.lastSubmittedDeviceHash)}</div>
+              <div class="row full-w">
+                <button type="button" class="btn full-w" id="btn-open-submitted">Open Buyer Passport</button>
+                <button type="button" class="btn secondary btn-sm full-w" data-copy="${esc(url)}">Copy QR URL</button>
               </div>
             </div>
-          </div>
+          </section>
         `;
       })()
     : '';
 
-  root.innerHTML = submittedQr + `
-    <div class="card">
-      <div class="row" style="justify-content:space-between">
-        <h2 style="margin:0">Shop Inspection Form</h2>
-        <div class="row">
-          ${walletInfo}
-          <button class="btn secondary" id="btn-connect-wallet">${state.account ? 'Refresh Wallet' : 'Connect Wallet'}</button>
-        </div>
-      </div>
-      ${!hasLiveContract() ? '<div class="notice warn" style="margin-top:10px">No DeviceLedger contract configured in this build yet. Preview &amp; evidence hashing work offline; configure contract to submit.</div>' : ''}
-    </div>
+  root.innerHTML = `
+    <div class="page-grid">
+      <div class="col-stack">
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title"><span class="uid">SHOP</span> Guided Device Inspection</h2>
+            <span class="badge">Chain 196 · No funds held</span>
+          </div>
 
-    <div class="card">
-      <div class="grid-2">
-        <div class="field">
-          <label for="inp-event-type">Event Type</label>
-          <select id="inp-event-type">
-            <option value="0">Inspection (Initial / Full Check)</option>
-            <option value="1">Repair (Append Repair Update)</option>
-            <option value="2">Resale (Append Resale Check)</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="inp-model">Device Model</label>
-          <input id="inp-model" type="text" placeholder="e.g. iPhone 13 Pro 256GB" />
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="field">
-          <label for="inp-device-id">IMEI / Serial Number (hashed in browser, never stored raw)</label>
-          <input id="inp-device-id" type="text" placeholder="e.g. 356938035643809" />
-          <div id="computed-device-hash" class="mono muted" style="margin-top:4px"></div>
-        </div>
-        <div class="field">
-          <label for="inp-battery-pct">Battery Health (%) <span id="battery-bit-badge" class="badge" style="margin-left:6px"></span></label>
-          <input id="inp-battery-pct" type="number" min="0" max="100" value="91" />
-        </div>
-      </div>
-
-      <div class="field">
-        <label>Guided Inspection Checklist</label>
-        <div class="toggle-list">${toggleHtml}</div>
-      </div>
-
-      <div class="field">
-        <label for="inp-note">Disclosed Repairs / Inspection Notes</label>
-        <textarea id="inp-note" placeholder="e.g. Original OLED, battery 91%, no liquid damage"></textarea>
-      </div>
-
-      <div class="field">
-        <label for="inp-files">Inspection Photos / Evidence Files (hashed locally, kept off-chain)</label>
-        <input id="inp-files" type="file" multiple accept="image/*,.pdf,.json" />
-        <div id="files-list" class="small muted" style="margin-top:6px">No files attached yet (evidence bundle still hashes metadata).</div>
-        <div class="small muted" style="margin-top:6px">Evidence Hash: <span id="computed-evidence-hash" class="mono"></span></div>
-        <button class="btn secondary" id="btn-download-evidence" style="margin-top:8px;font-size:12px;padding:7px 12px">Download Off-Chain Evidence JSON</button>
-      </div>
-
-      <div id="inspect-grade-preview" class="grade-hero" style="margin-bottom:14px"></div>
-
-      <div class="row">
-        <button class="btn" id="btn-submit-record">Submit Record to X Layer</button>
-      </div>
-      <div id="submit-status" class="status-log"></div>
-    </div>
-
-    ${state.isOwner ? `
-      <div class="card">
-        <details>
-          <summary>Contract Owner: Register / Revoke Shop Address</summary>
-          <div class="grid-2" style="margin-top:12px">
+          <div class="grid-2">
             <div class="field">
-              <label for="adm-shop-addr">Shop Wallet Address</label>
-              <input id="adm-shop-addr" type="text" placeholder="0x..." value="${esc(state.account || '')}" />
+              <label for="inp-event-type">Event Type</label>
+              <select id="inp-event-type">
+                <option value="0">Inspection (Initial / Full Check)</option>
+                <option value="1">Repair (Append Repair Update)</option>
+                <option value="2">Resale (Append Resale Check)</option>
+              </select>
             </div>
             <div class="field">
-              <label for="adm-shop-name">Shop Display Name</label>
-              <input id="adm-shop-name" type="text" placeholder="e.g. Ikeja Certified Hub" />
+              <label for="inp-model">Device Model</label>
+              <input id="inp-model" type="text" placeholder="e.g. iPhone 13 Pro 256GB" />
             </div>
           </div>
-          <div class="row">
-            <button class="btn secondary" id="btn-adm-reg">Register Shop</button>
-            <button class="btn secondary" id="btn-adm-rev">Revoke Shop</button>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="inp-device-id">IMEI / Serial Number</label>
+              <input id="inp-device-id" type="text" placeholder="e.g. 356938035643809" />
+              <div id="computed-device-hash" class="mono muted break mt-1"></div>
+            </div>
+            <div class="field">
+              <label for="inp-battery-pct">
+                <span>Battery Health (%)</span>
+                <span id="battery-bit-badge" class="badge"></span>
+              </label>
+              <input id="inp-battery-pct" type="number" min="0" max="100" value="91" />
+            </div>
           </div>
-          <div id="adm-status" class="status-log"></div>
-        </details>
+
+          <div class="field">
+            <label>Guided Inspection Checklist (9 remaining inputs)</label>
+            <div class="toggle-list">${toggleHtml}</div>
+          </div>
+
+          <div class="field">
+            <label for="inp-note">Disclosed Repairs / Inspection Notes</label>
+            <textarea id="inp-note" placeholder="e.g. Original OLED, battery 91%, no liquid damage"></textarea>
+          </div>
+
+          <div class="field">
+            <label>Inspection Photos / Evidence (hashed locally, kept off-chain)</label>
+            <label class="file-drop">
+              <input id="inp-files" class="file-input-hidden" type="file" multiple accept="image/*,.pdf,.json" />
+              <span><b>Choose photos or PDF evidence</b> · hashed via SHA-256 in browser</span>
+              <span class="btn secondary btn-sm">Browse Files</span>
+            </label>
+            <div id="files-list" class="file-chips"></div>
+            <div class="small muted break mt-1">Evidence Hash: <span id="computed-evidence-hash" class="mono"></span></div>
+            <button type="button" class="btn secondary btn-sm mt-1" id="btn-download-evidence">Download Off-Chain Evidence JSON</button>
+          </div>
+        </section>
+
+        ${state.isOwner ? `
+          <section class="card">
+            <details>
+              <summary>Contract Owner: Register / Revoke Shop Address</summary>
+              <div class="grid-2 mt-2">
+                <div class="field">
+                  <label for="adm-shop-addr">Shop Wallet Address</label>
+                  <input id="adm-shop-addr" type="text" placeholder="0x..." value="${esc(state.account || '')}" />
+                </div>
+                <div class="field">
+                  <label for="adm-shop-name">Shop Display Name</label>
+                  <input id="adm-shop-name" type="text" placeholder="e.g. Ikeja Certified Mobile Hub" />
+                </div>
+              </div>
+              <div class="row">
+                <button type="button" class="btn secondary btn-sm" id="btn-adm-reg">Register Shop</button>
+                <button type="button" class="btn secondary btn-sm" id="btn-adm-rev">Revoke Shop</button>
+              </div>
+              <div id="adm-status" class="status-log"></div>
+            </details>
+          </section>
+        ` : ''}
       </div>
-    ` : ''}
+
+      <aside class="side-rail">
+        ${submittedCard}
+
+        <section class="card">
+          <div class="card-head">
+            <h3 class="card-title">Shop Wallet</h3>
+            <button type="button" class="btn secondary btn-sm" id="btn-connect-wallet">${state.account ? 'Refresh' : 'Connect Wallet'}</button>
+          </div>
+          ${walletStatus}
+        </section>
+
+        <section class="card">
+          <div id="inspect-grade-preview"></div>
+          <button type="button" class="btn full-w" id="btn-submit-record">Submit Record to X Layer</button>
+          <div id="submit-status" class="status-log"></div>
+        </section>
+      </aside>
+    </div>
   `;
+
+  bindCopyButtons();
 
   ['#inp-event-type', '#inp-model', '#inp-device-id', '#inp-battery-pct', '#inp-note'].forEach((id) => {
     $(id)?.addEventListener('input', updateInspectPreview);
@@ -731,9 +859,9 @@ function renderInspectView() {
     state.inspectFiles = await Promise.all(
       files.map(async (f) => ({ name: f.name, size: f.size, sha256: await sha256FileHex(f) }))
     );
-    $('#files-list').textContent = state.inspectFiles.length
-      ? state.inspectFiles.map((f) => `${f.name} (${f.size} B, sha256=${f.sha256.slice(0, 14)}...)`).join(' | ')
-      : 'No files attached.';
+    $('#files-list').innerHTML = state.inspectFiles.length
+      ? state.inspectFiles.map((f) => `<span class="badge">${esc(f.name)} (${f.size} B · ${esc(f.sha256.slice(0, 12))}…)</span>`).join('')
+      : '<span class="small muted">No files attached.</span>';
     updateInspectPreview();
   });
 
@@ -796,7 +924,7 @@ function renderInspectView() {
         tx.maxFeePerGas = '0x' + maxFee.toString(16);
         tx.maxPriorityFeePerGas = '0x' + prio.toString(16);
       } catch {
-        // fallback to wallet defaults if gas RPC helper fails
+        // fallback to wallet defaults
       }
       logEl.textContent = 'Confirm transaction in your wallet...';
       const txHash = await state.wallet.request({ method: 'eth_sendTransaction', params: [tx] });
@@ -817,11 +945,6 @@ function renderInspectView() {
     state.passport = await fetchPassportFromChain(state.lastSubmittedDeviceHash);
     if (!state.passport.notFound) state.replayMask = state.passport.record.inputsMask;
     renderPassportView();
-  });
-
-  $('#btn-copy-submitted')?.addEventListener('click', async () => {
-    await navigator.clipboard?.writeText(buildPassportUrl(state.lastSubmittedDeviceHash));
-    $('#btn-copy-submitted').textContent = 'Copied!';
   });
 
   const adminSetShop = async (reg) => {
@@ -854,12 +977,21 @@ function updateTabs() {
 
 async function boot() {
   await loadConfig();
-  const sub = $('.brand-sub');
-  if (sub) {
-    sub.textContent = state.cfg.dewebUrl
-      ? `Verifiable Smartphone Passport · X Layer · DeWEB (${state.cfg.dewebUrl})`
-      : 'Verifiable Smartphone Passport · X Layer · Static Fallback Host (DeWEB not published)';
+  const hostBadge = $('#host-badge');
+  if (hostBadge) {
+    if (state.cfg.dewebUrl) {
+      hostBadge.textContent = 'DeWEB Verified';
+      hostBadge.className = 'chip chip-deweb';
+    } else {
+      hostBadge.textContent = 'Static Fallback Host';
+      hostBadge.className = 'chip chip-host';
+    }
   }
+  const foot = $('#footer-contracts');
+  if (foot) {
+    foot.textContent = `Ledger ${shortHex(state.cfg.deviceLedger, 8, 6)} · Processor ${shortHex(state.cfg.processor, 8, 6)} #${state.cfg.circuitId || '?'}`;
+  }
+
   $('#tab-passport')?.addEventListener('click', () => {
     state.tab = 'passport';
     updateTabs();
